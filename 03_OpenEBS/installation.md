@@ -57,3 +57,5 @@ Check the result and make sure only openebs-hostpath is marked as default:
 ```
 kubectl get storageclass
 ```
+
+![alt text](obs.png)
