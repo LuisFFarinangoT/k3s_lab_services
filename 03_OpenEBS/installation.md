@@ -1,5 +1,5 @@
 
-Install
+Install repo from helm
 ```
 helm repo add openebs https://openebs.github.io/openebs
 ```
