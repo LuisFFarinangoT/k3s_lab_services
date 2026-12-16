@@ -53,4 +53,3 @@ spec:
 EOF
 ```
 
-![alt text](install.png)
