@@ -1,0 +1,152 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: technitium-dns
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: technitium-secret
+  namespace: technitium-dns
+type: Opaque
+stringData:
+  # Change this password before applying
+  admin-password: "ChangeMeToAStrongPassword!"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: technitium-config-pvc
+  namespace: technitium-dns
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+  # Uncomment and set if you don't have a default StorageClass (e.g., local-path, longhorn, nfs)
+  # storageClassName: local-path
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: technitium-dns
+  namespace: technitium-dns
+  labels:
+    app: technitium-dns
+spec:
+  replicas: 1
+  # Recreate prevents two pods from locking the same PVC during updates
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: technitium-dns
+  template:
+    metadata:
+      labels:
+        app: technitium-dns
+    spec:
+      containers:
+        - name: technitium-dns
+          image: technitium/dns-server:latest
+          imagePullPolicy: Always
+          env:
+            - name: DNS_SERVER_DOMAIN
+              value: "dns.lfft.project.k3s"
+            - name: DNS_SERVER_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: technitium-secret
+                  key: admin-password
+            - name: DNS_SERVER_PREFER_IPV6
+              value: "false"
+            - name: DNS_SERVER_LOG_USING_LOCAL_TIME
+              value: "true"
+            # Optional: Pre-configure forwarders on first boot
+            # - name: DNS_SERVER_FORWARDERS
+            #   value: "1.1.1.1,9.9.9.9"
+            # - name: DNS_SERVER_FORWARDER_PROTOCOL
+            #   value: "Tls"
+          ports:
+            - name: dns-udp
+              containerPort: 53
+              protocol: UDP
+            - name: dns-tcp
+              containerPort: 53
+              protocol: TCP
+            - name: web-http
+              containerPort: 5380
+              protocol: TCP
+            # Optional: Uncomment if using DNS-over-TLS (DoT) or DNS-over-HTTPS (DoH)
+            # - name: dot-tcp
+            #   containerPort: 853
+            #   protocol: TCP
+            # - name: doh-tcp
+            #   containerPort: 443
+            #   protocol: TCP
+          volumeMounts:
+            - name: config-volume
+              mountPath: /etc/dns
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+          livenessProbe:
+            tcpSocket:
+              port: 5380
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 5380
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        - name: config-volume
+          persistentVolumeClaim:
+            claimName: technitium-config-pvc
+---
+# Service for DNS Traffic (Port 53)
+apiVersion: v1
+kind: Service
+metadata:
+  name: technitium-dns-service
+  namespace: technitium-dns
+  # Optional: Pin a specific IP if using MetalLB or Kube-VIP
+  # annotations:
+  #   metallb.universe.tf/loadBalancerIPs: "192.168.1.53"
+spec:
+  type: LoadBalancer
+  # Preserves client source IPs in Technitium query logs
+  externalTrafficPolicy: Local
+  selector:
+    app: technitium-dns
+  ports:
+    - name: dns-udp
+      port: 53
+      targetPort: 53
+      protocol: UDP
+    - name: dns-tcp
+      port: 53
+      targetPort: 53
+      protocol: TCP
+---
+# Service for the Web Management Console (Port 5380)
+apiVersion: v1
+kind: Service
+metadata:
+  name: technitium-web-service
+  namespace: technitium-dns
+spec:
+  type: LoadBalancer
+  selector:
+    app: technitium-dns
+  ports:
+    - name: web-http
+      port: 5380
+      targetPort: 5380
+      protocol: TCP
